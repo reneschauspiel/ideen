@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ideen</title>
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root { --rot:#FF3131; --bg:#111; --karte:#1c1c1c; --text:#f2f2f2; --grau:#9a9a9a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:17px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text);
+         padding:env(safe-area-inset-top) 16px calc(16px + env(safe-area-inset-bottom)); max-width:560px; margin-inline:auto; }
+  header { display:flex; justify-content:space-between; align-items:center; padding:14px 0 8px; }
+  h1 { font-size:22px; margin:0; }
+  button { font:inherit; border:0; border-radius:12px; cursor:pointer; }
+  .icon-btn { background:none; color:var(--grau); font-size:24px; padding:4px 8px; }
+  textarea { width:100%; min-height:38vh; resize:vertical; background:var(--karte); color:var(--text); border:1px solid #333;
+             border-radius:14px; padding:14px; font:inherit; }
+  textarea:focus { outline:2px solid var(--rot); border-color:transparent; }
+  .chips { display:flex; gap:8px; margin:12px 0; }
+  .chip { flex:1; padding:10px; background:var(--karte); color:var(--grau); border:1px solid #333; }
+  .chip[aria-pressed="true"] { background:#fff; color:#111; border-color:#fff; font-weight:600; }
+  .aktionen { display:flex; gap:12px; align-items:center; }
+  #mic { width:76px; height:76px; border-radius:50%; background:var(--karte); border:2px solid var(--rot); color:var(--rot);
+         font-size:32px; flex:none; display:grid; place-items:center; }
+  #mic.an { background:var(--rot); color:#fff; animation:puls 1.2s infinite; }
+  @keyframes puls { 50% { box-shadow:0 0 0 12px rgba(255,49,49,.25); } }
+  #senden { flex:1; height:60px; background:var(--rot); color:#fff; font-weight:700; font-size:19px; }
+  #senden:disabled { opacity:.4; }
+  #status { min-height:24px; margin:10px 2px; color:var(--grau); font-size:15px; }
+  #status.ok { color:#5fd38a; } #status.fehler { color:#ff7b7b; }
+  h2 { font-size:15px; color:var(--grau); font-weight:600; margin:22px 0 8px; }
+  ul { list-style:none; padding:0; margin:0; }
+  li { background:var(--karte); border-radius:12px; padding:10px 12px; margin-bottom:8px; font-size:15px; }
+  li small { color:var(--grau); display:block; }
+  dialog { background:var(--karte); color:var(--text); border:1px solid #333; border-radius:16px; width:min(92vw,480px); }
+  dialog label { display:block; margin:12px 0 4px; font-size:14px; color:var(--grau); }
+  dialog input { width:100%; padding:10px; border-radius:10px; border:1px solid #444; background:#111; color:var(--text); font:inherit; }
+  dialog .zeile { display:flex; gap:10px; margin-top:16px; }
+  dialog .zeile button { flex:1; padding:12px; background:#333; color:var(--text); }
+  dialog .zeile button.primaer { background:var(--rot); color:#fff; }
+  .hinweis { font-size:13px; color:var(--grau); }
+</style>
+</head>
+<body>
+<header>
+  <h1>💡 Ideen</h1>
+  <button class="icon-btn" id="einstellungen-btn" aria-label="Einstellungen">⚙︎</button>
+</header>
+
+<textarea id="text" placeholder="Idee sprechen oder tippen …"></textarea>
+
+<div class="chips" role="group" aria-label="Bereich">
+  <button class="chip" data-bereich="business" aria-pressed="true">Business</button>
+  <button class="chip" data-bereich="privat" aria-pressed="false">Privat</button>
+  <button class="chip" data-bereich="dringend" aria-pressed="false">Dringend</button>
+</div>
+
+<div class="aktionen">
+  <button id="mic" aria-label="Spracheingabe">🎙</button>
+  <button id="senden" disabled>An Claude senden</button>
+</div>
+<div id="status" role="status"></div>
+
+<h2>Zuletzt gesendet</h2>
+<ul id="verlauf"></ul>
+
+<dialog id="dlg">
+  <form method="dialog">
+    <strong>Verbindung zu deinem Vault</strong>
+    <p class="hinweis">Einmalig einrichten. Der Schlüssel bleibt nur auf diesem Handy gespeichert.</p>
+    <label for="token">GitHub-Schlüssel (fine-grained, nur Repo obsidian-vault, „Contents: Read and write“)</label>
+    <input id="token" type="password" autocomplete="off" placeholder="github_pat_…">
+    <label for="repo">Repository</label>
+    <input id="repo" type="text" value="reneschauspiel/obsidian-vault">
+    <label for="ordner">Ordner</label>
+    <input id="ordner" type="text" value="Inbox">
+    <div class="zeile">
+      <button value="abbrechen">Abbrechen</button>
+      <button value="speichern" class="primaer">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const text = $('#text'), senden = $('#senden'), statusEl = $('#status'), mic = $('#mic');
+const LS = { token:'ideen.token', repo:'ideen.repo', ordner:'ideen.ordner', queue:'ideen.queue', verlauf:'ideen.verlauf', entwurf:'ideen.entwurf' };
+const lade = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const speichere = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+
+let bereiche = new Set(['business']);
+text.value = localStorage.getItem(LS.entwurf) || '';
+
+function setStatus(msg, art='') { statusEl.textContent = msg; statusEl.className = art; }
+function aktualisiereButton() { senden.disabled = !text.value.trim(); }
+text.addEventListener('input', () => { localStorage.setItem(LS.entwurf, text.value); aktualisiereButton(); });
+aktualisiereButton();
+
+document.querySelectorAll('.chip').forEach(c => c.addEventListener('click', () => {
+  const b = c.dataset.bereich;
+  if (b === 'dringend') { bereiche.has(b) ? bereiche.delete(b) : bereiche.add(b); }
+  else { bereiche.delete('business'); bereiche.delete('privat'); bereiche.add(b); }
+  document.querySelectorAll('.chip').forEach(x => x.setAttribute('aria-pressed', bereiche.has(x.dataset.bereich)));
+}));
+
+// ---------- Spracheingabe (Chrome/Android: Web Speech API) ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, hoert = false, basis = '';
+if (!SR) {
+  mic.addEventListener('click', () => { text.focus(); setStatus('Diktieren hier nicht verfügbar: Mikrofon-Taste der Tastatur nutzen.'); });
+} else {
+  mic.addEventListener('click', () => hoert ? rec.stop() : starteAufnahme());
+}
+function starteAufnahme() {
+  rec = new SR();
+  rec.lang = 'de-DE'; rec.continuous = true; rec.interimResults = true;
+  basis = text.value ? text.value.replace(/\s*$/, ' ') : '';
+  rec.onresult = e => {
+    let fertig = '', zwischen = '';
+    for (let i = 0; i < e.results.length; i++) {
+      (e.results[i].isFinal ? (fertig += e.results[i][0].transcript) : (zwischen += e.results[i][0].transcript));
+    }
+    text.value = basis + fertig + zwischen;
+    localStorage.setItem(LS.entwurf, text.value); aktualisiereButton();
+  };
+  rec.onerror = e => setStatus(e.error === 'not-allowed' ? 'Mikrofon nicht erlaubt (Browser-Einstellungen).' : 'Sprache: ' + e.error, 'fehler');
+  rec.onend = () => { hoert = false; mic.classList.remove('an'); if (!statusEl.classList.contains('fehler')) setStatus(''); };
+  rec.start(); hoert = true; mic.classList.add('an'); setStatus('Ich höre zu … nochmal tippen zum Stoppen.');
+}
+
+// ---------- Senden an GitHub (Vault/Inbox) ----------
+function b64(str) { const bytes = new TextEncoder().encode(str); let s=''; bytes.forEach(b => s += String.fromCharCode(b)); return btoa(s); }
+function slug(t) {
+  return t.toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss')
+          .replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').split('-').slice(0,6).join('-') || 'idee';
+}
+function zweistellig(n) { return String(n).padStart(2,'0'); }
+function baueNotiz(inhalt, bereichListe, zeit) {
+  const d = new Date(zeit);
+  const iso = `${d.getFullYear()}-${zweistellig(d.getMonth()+1)}-${zweistellig(d.getDate())}`;
+  const uhr = `${zweistellig(d.getHours())}${zweistellig(d.getMinutes())}${zweistellig(d.getSeconds())}`;
+  const name = `${iso}_${uhr}_${slug(inhalt)}.md`;
+  const md = `---\nstatus: neu\nerstellt: ${d.toISOString()}\nbereich: [${bereichListe.join(', ')}]\nquelle: ideen-app\n---\n\n${inhalt.trim()}\n`;
+  return { name, md };
+}
+async function hochladen(eintrag) {
+  const token = localStorage.getItem(LS.token);
+  const repo = localStorage.getItem(LS.repo) || 'reneschauspiel/obsidian-vault';
+  const ordner = (localStorage.getItem(LS.ordner) || 'Inbox').replace(/^\/|\/$/g,'');
+  if (!token) throw new Error('kein-token');
+  const pfad = `${ordner}/${eintrag.name}`.split('/').map(encodeURIComponent).join('/');
+  const r = await fetch(`https://api.github.com/repos/${repo}/contents/${pfad}`, {
+    method:'PUT',
+    headers:{ 'Authorization':'Bearer ' + token, 'Accept':'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28' },
+    body: JSON.stringify({ message:'Idee: ' + eintrag.vorschau, content: b64(eintrag.md) })
+  });
+  if (r.status === 422) return; // Datei existiert schon (Doppelversand) -> als erledigt werten
+  if (!r.ok) { const e = new Error('http-' + r.status); e.status = r.status; throw e; }
+}
+async function warteschlangeAbarbeiten() {
+  const q = lade(LS.queue, []);
+  if (!q.length) return;
+  const rest = [];
+  for (const e of q) {
+    try { await hochladen(e); merkeVerlauf(e, true); }
+    catch (err) { rest.push(e); if (err.message === 'kein-token' || err.status === 401 || err.status === 403 || err.status === 404) { speichere(LS.queue, rest.concat(q.slice(q.indexOf(e)+1))); throw err; } }
+  }
+  speichere(LS.queue, rest); zeigeVerlauf();
+  if (rest.length) throw new Error('offline');
+}
+function merkeVerlauf(e, ok) {
+  const v = lade(LS.verlauf, []).filter(x => x.name !== e.name);
+  v.unshift({ name:e.name, vorschau:e.vorschau, zeit:e.zeit, ok });
+  speichere(LS.verlauf, v.slice(0,15)); zeigeVerlauf();
+}
+function zeigeVerlauf() {
+  const v = lade(LS.verlauf, []), q = lade(LS.queue, []);
+  const offen = new Set(q.map(e => e.name));
+  const liste = q.map(e => ({...e, ok:false})).concat(v.filter(x => x.ok && !offen.has(x.name)));
+  $('#verlauf').innerHTML = '';
+  liste.slice(0,15).forEach(e => {
+    const li = document.createElement('li');
+    li.textContent = e.vorschau;
+    const s = document.createElement('small');
+    s.textContent = new Date(e.zeit).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'}) + (e.ok ? ' · ✓ bei Claude' : ' · ⏳ wartet auf Netz');
+    li.appendChild(s); $('#verlauf').appendChild(li);
+  });
+}
+function fehlerMeldung(err) {
+  if (err.message === 'kein-token') { setStatus('Gespeichert. Bitte einmal ⚙︎ einrichten, dann geht es raus.', 'fehler'); $('#dlg').showModal(); }
+  else if (err.status === 401 || err.status === 403) setStatus('Schlüssel ungültig oder ohne Schreibrecht. ⚙︎ prüfen. Idee ist gespeichert.', 'fehler');
+  else if (err.status === 404) setStatus('Repository nicht gefunden. ⚙︎ prüfen. Idee ist gespeichert.', 'fehler');
+  else setStatus('Kein Netz: Idee ist gespeichert und geht automatisch raus.', 'fehler');
+}
+
+senden.addEventListener('click', async () => {
+  if (hoert) rec.stop();
+  const inhalt = text.value.trim(); if (!inhalt) return;
+  const zeit = Date.now();
+  const { name, md } = baueNotiz(inhalt, [...bereiche], zeit);
+  const eintrag = { name, md, zeit, vorschau: inhalt.slice(0,80) + (inhalt.length > 80 ? ' …' : '') };
+  speichere(LS.queue, lade(LS.queue, []).concat(eintrag));
+  text.value = ''; localStorage.removeItem(LS.entwurf); aktualisiereButton(); zeigeVerlauf();
+  senden.disabled = true; setStatus('Sende …');
+  try { await warteschlangeAbarbeiten(); setStatus('✓ Bei Claude angekommen.', 'ok'); }
+  catch (err) { fehlerMeldung(err); }
+  finally { aktualisiereButton(); zeigeVerlauf(); }
+});
+window.addEventListener('online', () => warteschlangeAbarbeiten().then(() => setStatus('✓ Wartende Ideen gesendet.', 'ok')).catch(()=>{}));
+
+// ---------- Einstellungen ----------
+$('#einstellungen-btn').addEventListener('click', () => {
+  $('#token').value = localStorage.getItem(LS.token) || '';
+  $('#repo').value = localStorage.getItem(LS.repo) || 'reneschauspiel/obsidian-vault';
+  $('#ordner').value = localStorage.getItem(LS.ordner) || 'Inbox';
+  $('#dlg').showModal();
+});
+$('#dlg').addEventListener('close', () => {
+  if ($('#dlg').returnValue !== 'speichern') return;
+  localStorage.setItem(LS.token, $('#token').value.trim());
+  localStorage.setItem(LS.repo, $('#repo').value.trim());
+  localStorage.setItem(LS.ordner, $('#ordner').value.trim());
+  setStatus('Gespeichert.', 'ok');
+  warteschlangeAbarbeiten().then(() => zeigeVerlauf()).catch(fehlerMeldung);
+});
+
+zeigeVerlauf();
+if (lade(LS.queue, []).length && navigator.onLine) warteschlangeAbarbeiten().catch(()=>{}).finally(zeigeVerlauf);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
