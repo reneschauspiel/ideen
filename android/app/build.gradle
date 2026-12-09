@@ -1,0 +1,41 @@
+plugins {
+    id "com.android.application"
+}
+
+// Versionsnummer = GitHub-Build-Nummer, damit Updates sich drüberinstallieren lassen
+def buildNo = (System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer
+
+android {
+    namespace "de.promediasolutions.ideen"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "de.promediasolutions.ideen"
+        minSdk 26
+        targetSdk 35
+        versionCode buildNo
+        versionName "1.0.${buildNo}"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("release.keystore")
+            storePassword System.getenv("KEYSTORE_PASSWORD")
+            keyAlias "promedia"
+            keyPassword System.getenv("KEYSTORE_PASSWORD")
+            storeType "pkcs12"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
