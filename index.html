@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#111111">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
   :root { --rot:#FF3131; --bg:#111; --karte:#1c1c1c; --text:#f2f2f2; --grau:#9a9a9a; }
   * { box-sizing:border-box; }
@@ -112,23 +113,43 @@ let rec = null, hoert = false, basis = '';
 if (!SR) {
   mic.addEventListener('click', () => { text.focus(); setStatus('Diktieren hier nicht verfügbar: Mikrofon-Taste der Tastatur nutzen.'); });
 } else {
-  mic.addEventListener('click', () => hoert ? rec.stop() : starteAufnahme());
+  mic.addEventListener('click', () => hoert ? stoppeAufnahme() : starteAufnahme());
 }
+// Android-Chrome liefert im Dauer-Modus (continuous) doppelte und abgehackte Ergebnisse.
+// Deshalb: kurze Einzel-Sitzungen (ein Satz), die automatisch neu starten, bis René auf Stopp tippt.
+let gewuenscht = false;
+function anzeigen(t) { text.value = t; localStorage.setItem(LS.entwurf, t); aktualisiereButton(); }
 function starteAufnahme() {
-  rec = new SR();
-  rec.lang = 'de-DE'; rec.continuous = true; rec.interimResults = true;
+  gewuenscht = true; hoert = true; mic.classList.add('an');
   basis = text.value ? text.value.replace(/\s*$/, ' ') : '';
+  setStatus('Ich höre zu … zum Stoppen nochmal tippen.');
+  sitzung();
+}
+function stoppeAufnahme(abbrechen) { gewuenscht = false; if (rec) abbrechen ? rec.abort() : rec.stop(); }
+function sitzung() {
+  rec = new SR();
+  rec.lang = 'de-DE'; rec.continuous = false; rec.interimResults = true; rec.maxAlternatives = 1;
+  let fertig = false;
   rec.onresult = e => {
-    let fertig = '', zwischen = '';
-    for (let i = 0; i < e.results.length; i++) {
-      (e.results[i].isFinal ? (fertig += e.results[i][0].transcript) : (zwischen += e.results[i][0].transcript));
-    }
-    text.value = basis + fertig + zwischen;
-    localStorage.setItem(LS.entwurf, text.value); aktualisiereButton();
+    const r = e.results[e.results.length - 1];
+    const satz = r[0].transcript.trim();
+    if (r.isFinal) {
+      if (satz) basis += satz.charAt(0).toUpperCase() + satz.slice(1) + '. ';
+      fertig = true; anzeigen(basis);
+    } else anzeigen(basis + satz);
   };
-  rec.onerror = e => setStatus(e.error === 'not-allowed' ? 'Mikrofon nicht erlaubt (Browser-Einstellungen).' : 'Sprache: ' + e.error, 'fehler');
-  rec.onend = () => { hoert = false; mic.classList.remove('an'); if (!statusEl.classList.contains('fehler')) setStatus(''); };
-  rec.start(); hoert = true; mic.classList.add('an'); setStatus('Ich höre zu … nochmal tippen zum Stoppen.');
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      gewuenscht = false; setStatus('Mikrofon nicht erlaubt: Chrome → Website-Einstellungen → Mikrofon.', 'fehler');
+    } else if (e.error !== 'no-speech' && e.error !== 'aborted') setStatus('Sprache: ' + e.error, 'fehler');
+  };
+  rec.onend = () => {
+    if (!fertig) anzeigen(basis);            // abgebrochener Zwischenstand nicht doppelt stehen lassen
+    if (gewuenscht) { try { sitzung(); return; } catch { gewuenscht = false; } }
+    hoert = false; mic.classList.remove('an'); anzeigen(text.value.trim());
+    if (!statusEl.classList.contains('fehler')) setStatus('');
+  };
+  rec.start();
 }
 
 // ---------- Senden an GitHub (Vault/Inbox) ----------
@@ -197,13 +218,13 @@ function fehlerMeldung(err) {
 }
 
 senden.addEventListener('click', async () => {
-  if (hoert) rec.stop();
+  if (hoert) { const t = text.value; stoppeAufnahme(true); hoert = false; mic.classList.remove('an'); text.value = t; }
   const inhalt = text.value.trim(); if (!inhalt) return;
   const zeit = Date.now();
   const { name, md } = baueNotiz(inhalt, [...bereiche], zeit);
   const eintrag = { name, md, zeit, vorschau: inhalt.slice(0,80) + (inhalt.length > 80 ? ' …' : '') };
   speichere(LS.queue, lade(LS.queue, []).concat(eintrag));
-  text.value = ''; localStorage.removeItem(LS.entwurf); aktualisiereButton(); zeigeVerlauf();
+  text.value = ''; basis = ''; localStorage.removeItem(LS.entwurf); aktualisiereButton(); zeigeVerlauf();
   senden.disabled = true; setStatus('Sende …');
   try { await warteschlangeAbarbeiten(); setStatus('✓ Bei Claude angekommen.', 'ok'); }
   catch (err) { fehlerMeldung(err); }
